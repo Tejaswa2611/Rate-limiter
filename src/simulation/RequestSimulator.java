@@ -49,7 +49,7 @@ public class RequestSimulator {
     }
 
     public void printSummary() {
-        System.out.println("Requests: " + allowedCount);
+        System.out.println("Allowed: " + allowedCount);
         System.out.println("Rejected: " + rejectedCount);
     }
 }
