@@ -1,27 +1,20 @@
 # Rate Limiter
 
-A token bucket rate limiter in plain Java, with a small simulator that shows it handling bursts of traffic.
+Three rate limiting algorithms in plain Java, with a small simulator that shows how each one handles bursts of traffic.
 
 A rate limiter controls how many requests a client can make in a given time. It protects a server from being overloaded by traffic spikes or abuse.
 
-## How it works
+## Algorithms
 
-Picture a bucket that holds a fixed number of tokens:
+| Algorithm | Class | Memory per limiter | Main trade-off |
+|---|---|---|---|
+| Token bucket | `TokenBucketLimiter` | Constant | Allows short bursts while holding a steady average rate |
+| Fixed window | `FixedWindowLimiter` | Constant | Simplest, but can allow up to twice the limit around a window boundary |
+| Sliding window log | `SlidingWindowLogLimiter` | Up to one timestamp per allowed request | Exact, but uses more memory as the limit grows |
 
-- The bucket starts full.
-- Each request uses one token. If no whole token is left, the request is rejected.
-- Tokens are added back at a steady rate, up to the bucket's capacity.
+### Token bucket
 
-This allows short bursts while limiting the average rate over time.
-
-```mermaid
-flowchart LR
-    A[Request arrives] --> B[Refill tokens for time passed]
-    B --> C{At least 1 token?}
-    C -- Yes --> D[Use 1 token]
-    D --> E[Allowed]
-    C -- No --> F[Rejected]
-```
+The bucket starts full, and each request uses one token. Tokens are added back at a steady rate, up to the bucket's capacity. If no whole token is left, the request is rejected.
 
 There is no background thread. Each request works out how many tokens to add from the time since the previous one:
 
@@ -29,7 +22,36 @@ There is no background thread. Each request works out how many tokens to add fro
 tokens = min(capacity, tokens + secondsElapsed * refillRate)
 ```
 
-Time is measured with `System.nanoTime()`, so changes to the system clock don't affect the limiter.
+### Fixed window
+
+Requests are counted within a window of time. Once the count reaches the limit, requests are rejected until the window ends. The first request after that starts a new window with a count of 0.
+
+### Sliding window log
+
+The time of each allowed request is kept in a queue. For every new request, timestamps older than the window are removed, and the request is allowed if fewer than `limit` remain. No period of one window length can ever contain more than `limit` allowed requests.
+
+```mermaid
+flowchart LR
+    A[Request arrives] --> B[Remove expired timestamps]
+    B --> C{Fewer than limit left?}
+    C -- Yes --> D[Save timestamp]
+    D --> E[Allowed]
+    C -- No --> F[Rejected]
+```
+
+## Same traffic, different results
+
+Each limiter was set to about 5 requests per 5 seconds and given the same traffic: 5 requests at 4.0s, then 5 more at 5.5s.
+
+| Limiter | Burst at 4.0s | Burst at 5.5s | Total allowed |
+|---|---|---|---|
+| `FixedWindowLimiter(5, 5)` | 5 allowed | 5 allowed | **10** |
+| `TokenBucketLimiter(5, 1)` | 5 allowed | 1 allowed | **6** |
+| `SlidingWindowLogLimiter(5, 5)` | 5 allowed | 0 allowed | **5** |
+
+- **Fixed window** let 10 requests through in 1.5 seconds, because a new window began between the bursts.
+- **Token bucket** had refilled one whole token by the second burst.
+- **Sliding window log** rejected the second burst, because the first 5 requests were still inside the last 5 seconds.
 
 ## Run it
 
@@ -44,32 +66,31 @@ java -cp out Main
 
 Or open the project in IntelliJ IDEA and run `Main.java`.
 
-## Example
-
-The demo uses a bucket of 5 tokens that refills at 2 tokens per second. It sends 8 requests at once, waits 2 seconds, then sends 3 more:
+The demo uses `SlidingWindowLogLimiter(5, 7)`, which allows 5 requests in any 7 seconds:
 
 ```
 0ms: Request 1 ALLOWED
-4ms: Request 2 ALLOWED
-4ms: Request 3 ALLOWED
-4ms: Request 4 ALLOWED
-4ms: Request 5 ALLOWED
-4ms: Request 6 REJECTED
-4ms: Request 7 REJECTED
-4ms: Request 8 REJECTED
-2009ms: Request 1 ALLOWED
-2010ms: Request 2 ALLOWED
-2010ms: Request 3 ALLOWED
+6ms: Request 2 ALLOWED
+3011ms: Request 1 ALLOWED
+3012ms: Request 2 ALLOWED
+3012ms: Request 3 ALLOWED
+5515ms: Request 1 REJECTED
+5515ms: Request 2 REJECTED
+5516ms: Request 3 REJECTED
+5516ms: Request 4 REJECTED
+5516ms: Request 5 REJECTED
+Allowed: 5
+Rejected: 5
 ```
 
-The first 5 requests empty the bucket, so the next 3 are rejected. About 4 tokens return during the wait, which is enough for the second burst. Exact timings vary between runs.
-
-The program then prints a short summary of the counts.
+Exact timings vary between runs. To try another algorithm, change the limiter created in `Main.java`.
 
 ## Use it in code
 
 ```java
-RateLimiter limiter = new TokenBucketLimiter(5, 2); // capacity, tokens per second
+RateLimiter limiter = new SlidingWindowLogLimiter(5, 7);  // limit, window in seconds
+// or: new FixedWindowLimiter(5, 5)                       // limit, window in seconds
+// or: new TokenBucketLimiter(5, 2)                       // capacity, tokens per second
 
 if (limiter.allowRequest()) {
     // handle the request
@@ -82,13 +103,15 @@ if (limiter.allowRequest()) {
 
 ```
 src/
-├── Main.java                     Runs the demo
+├── Main.java                         Runs the demo
 ├── limiter/
-│   ├── RateLimiter.java          Interface for all limiters
-│   ├── TokenBucketLimiter.java   Token bucket implementation
-│   └── FakeAllow.java            Allows everything, for testing
+│   ├── RateLimiter.java              Interface for all limiters
+│   ├── TokenBucketLimiter.java       Token bucket
+│   ├── FixedWindowLimiter.java       Fixed window
+│   ├── SlidingWindowLogLimiter.java  Sliding window log
+│   └── FakeAllow.java                Allows everything, for testing
 └── simulation/
-    └── RequestSimulator.java     Sends bursts and prints results
+    └── RequestSimulator.java         Sends bursts and prints results
 ```
 
 To add another algorithm, implement `RateLimiter` and pass it to `RequestSimulator`.
@@ -96,12 +119,12 @@ To add another algorithm, implement `RateLimiter` and pass it to `RequestSimulat
 ## Limitations
 
 - **Not thread-safe:** `allowRequest()` isn't synchronized, so one limiter shouldn't be shared between threads yet.
-- **One bucket per limiter:** there is no separate limit for each user or IP address.
+- **One limit per limiter:** there is no separate limit for each user or IP address.
 - **In memory only:** limits aren't shared between servers and reset on restart.
 
 ## Possible next steps
 
-- Make the limiter thread-safe
+- Add sliding window counter and leaky bucket limiters
+- Make the limiters thread-safe
 - Add per-client limits
-- Add fixed window, sliding window and leaky bucket limiters
 - Add unit tests with a controllable clock
