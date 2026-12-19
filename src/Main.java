@@ -1,17 +1,16 @@
-import limiter.FixedWindowLimiter;
 import limiter.RateLimiter;
-import limiter.SlidingWindowLogLimiter;
+import limiter.SlidingWindowCounterLimiter;
 import simulation.RequestSimulator;
 
 void main() {
-//    RateLimiter limiter = new FixedWindowLimiter(5, 5);
-    RateLimiter limiter = new SlidingWindowLogLimiter(5,7);
+    RateLimiter limiter = new SlidingWindowCounterLimiter(5, 5);
     RequestSimulator simulator = new RequestSimulator(limiter);
 
-    simulator.sendBurst(2);
-    simulator.pause(3000);
-    simulator.sendBurst(3);
-    simulator.pause(2500);
-    simulator.sendBurst(5);
+//    simulator.pause(4900);
+//    simulator.sendBurst(5);
+//    simulator.pause(200);
+//    simulator.sendBurst(5);
+//    simulator.printSummary();
+    simulator.sendSteady(10,1,2);
     simulator.printSummary();
 }

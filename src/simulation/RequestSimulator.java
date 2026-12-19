@@ -48,6 +48,19 @@ public class RequestSimulator {
         }
     }
 
+    public void sendSteady(long durationSec, long intervalSec, int requestsPerInterval ) {
+//        for(int i = 0; i < duration; i++) {
+//            sendBurst(requestNumberPerSecond);
+//            pause(delaySec*1000);
+//        }
+        long endTime = System.currentTimeMillis() + durationSec*1000;
+        while(System.currentTimeMillis() < endTime) {
+            sendBurst(requestsPerInterval);
+            pause(intervalSec*1000);
+        }
+
+    }
+
     public void printSummary() {
         System.out.println("Allowed: " + allowedCount);
         System.out.println("Rejected: " + rejectedCount);
